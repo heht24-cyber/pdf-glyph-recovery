@@ -10,7 +10,7 @@ import pymupdf
 from fontTools import subset
 from fontTools.ttLib import TTFont
 
-from recover import audit_and_recover, pixel_hashes
+from recover import audit_and_recover, pairs_for_font, pixel_hashes
 
 
 def make_pdf(font_data, lines):
@@ -95,6 +95,32 @@ class RecoveryControls(unittest.TestCase):
             doc.xref_set_key(xref, "ToUnicode", "null")
             doc.save(self.input_path)
         self.assert_repair(lines, pixels, xref, "from_embedded_cmap")
+
+    def test_indirect_descendant_font_array(self):
+        lines = ["间接引用的中文字体"]
+        doc, xref = make_pdf(pymupdf.Font("china-s").buffer, lines)
+        with doc:
+            pixels = tuple(pixel_hashes(doc))
+            _, array = doc.xref_get_key(xref, "DescendantFonts")
+            indirect = doc.get_new_xref()
+            doc.update_object(indirect, array)
+            doc.xref_set_key(xref, "DescendantFonts", f"{indirect} 0 R")
+            doc.xref_set_key(xref, "ToUnicode", "null")
+            doc.save(self.input_path)
+        self.assert_repair(lines, pixels, xref, "from_embedded_cmap")
+
+    def test_malformed_descendants_do_not_supply_a_font(self):
+        doc, xref = make_pdf(pymupdf.Font("china-s").buffer, ["字"])
+        with doc:
+            _, array = doc.xref_get_key(xref, "DescendantFonts")
+            ref = array.strip("[] ")
+            doc.xref_set_key(xref, "ToUnicode", "null")
+            for value in (f"[{ref} null]", f"[{ref} {ref}]", f"[<< /Other {ref} >>]"):
+                with self.subTest(value=value):
+                    doc.xref_set_key(xref, "DescendantFonts", value)
+                    status, pairs, *_ = pairs_for_font(doc, xref, [], False)
+                    self.assertEqual(status, "unsupported-descendant")
+                    self.assertEqual(pairs, {})
 
     def test_math_from_reference_with_renumbered_gids(self):
         if self.reference_path is None:

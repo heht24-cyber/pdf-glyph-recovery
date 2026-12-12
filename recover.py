@@ -87,10 +87,14 @@ def pairs_for_font(doc, xref, references, normalize_spaces):
     }:
         return "unsupported-encoding", {}, set(), set(), set(), set()
     kind, value = doc.xref_get_key(xref, "DescendantFonts")
-    refs = re.findall(r"(\d+)\s+\d+\s+R", value)
-    if kind != "array" or len(refs) != 1:
+    if kind == "xref":
+        value = doc.xref_object(int(value.split()[0]))
+    # DescendantFonts must resolve to an array containing exactly one
+    # font reference. Never pick a nested reference from a dictionary.
+    ref = re.fullmatch(r"\s*\[\s*(\d+)\s+\d+\s+R\s*\]\s*", value)
+    if kind not in {"array", "xref"} or not ref:
         return "unsupported-descendant", {}, set(), set(), set(), set()
-    descendant = int(refs[0])
+    descendant = int(ref[1])
     if doc.xref_get_key(descendant, "Subtype") != ("name", "/CIDFontType2"):
         return "unsupported-font-type", {}, set(), set(), set(), set()
     raw = doc.extract_font(xref)[3]
